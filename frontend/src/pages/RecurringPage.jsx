@@ -17,6 +17,14 @@ const FREQUENCY_LABELS = {
   QUARTERLY: 'Trimestral',
   ANNUAL: 'Anual',
 }
+// Monthly and annual are the ones to tell apart at a glance; the rest stay neutral.
+const FREQUENCY_BADGE = {
+  MONTHLY: 'bg-sky-100 text-sky-700',
+  ANNUAL: 'bg-amber-100 text-amber-800',
+}
+// Charges per year; the annual total is computed from the amount, not from the rounded monthly
+// equivalent, so a weekly 10 € adds up to 520 € and not 519,96 €.
+const CHARGES_PER_YEAR = { WEEKLY: 52, MONTHLY: 12, QUARTERLY: 4, ANNUAL: 1 }
 const MONTHS = [
   'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
   'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
@@ -329,6 +337,9 @@ export default function RecurringPage() {
   const matchesFilter = (p) => activeFilter.length === 0 || activeFilter.includes(p.categoryId)
   const visiblePayments = (payments ?? []).filter(matchesFilter)
   const monthlyTotal = activePayments.filter(matchesFilter).reduce((sum, p) => sum + Number(p.monthlyEquivalent), 0)
+  const annualTotal = activePayments
+    .filter(matchesFilter)
+    .reduce((sum, p) => sum + Number(p.amount) * CHARGES_PER_YEAR[p.frequency], 0)
   const showMonths = netWorth && fixedMonthly > 0
 
   function toggleCategory(id) {
@@ -366,6 +377,9 @@ export default function RecurringPage() {
           </p>
           <p className="mt-1 text-4xl font-bold tracking-tight text-slate-900">
             {formatCurrency(monthlyTotal)}
+          </p>
+          <p data-testid="annual-total" className="mt-1 text-sm text-slate-600">
+            Al año: <span className="font-semibold tabular-nums text-slate-900">{formatCurrency(annualTotal)}</span>
           </p>
           <p className="mt-1 text-xs text-slate-400">Los pagos anuales cuentan como su importe / 12</p>
           {showMonths && (
@@ -451,6 +465,14 @@ export default function RecurringPage() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <p className="truncate text-sm font-medium text-slate-900">{p.name}</p>
+                  <span
+                    className={[
+                      'shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                      FREQUENCY_BADGE[p.frequency] ?? 'bg-slate-100 text-slate-600',
+                    ].join(' ')}
+                  >
+                    {FREQUENCY_LABELS[p.frequency]}
+                  </span>
                   {endingSoon(p.endDate) && (
                     <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700">
                       Cancelar pronto
@@ -458,9 +480,8 @@ export default function RecurringPage() {
                   )}
                 </div>
                 <p className="truncate text-xs text-slate-500">
-                  {FREQUENCY_LABELS[p.frequency]}
-                  {p.frequency === 'WEEKLY' && p.dayOfWeek ? ` (${WEEKDAYS[p.dayOfWeek - 1]})` : ''}
-                  {' · '}{p.categoryName} · próximo {formatDate(p.nextDueDate)}
+                  {p.frequency === 'WEEKLY' && p.dayOfWeek ? `Cada ${WEEKDAYS[p.dayOfWeek - 1]} · ` : ''}
+                  {p.categoryName} · próximo {formatDate(p.nextDueDate)}
                 </p>
                 {p.endDate && (
                   <p className="truncate text-xs text-amber-600">Baja: {formatDate(p.endDate)}</p>

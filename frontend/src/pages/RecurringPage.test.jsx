@@ -138,10 +138,23 @@ describe('RecurringPage', () => {
 
     expect(await screen.findByText('Limpieza')).toBeInTheDocument()
     // Weekly subtitle includes the weekday name
-    expect(screen.getByText(/Semanal \(lunes\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Cada lunes/)).toBeInTheDocument()
     // The ending payment shows the amber "Cancelar pronto" badge
     expect(screen.getByText('Cancelar pronto')).toBeInTheDocument()
     expect(screen.getByText(/^Baja:/)).toBeInTheDocument()
+  })
+
+  it('labels each payment with its frequency and adds up the yearly cost', async () => {
+    const insurance = { ...ENDING_PAYMENT, id: 3, name: 'Seguro', amount: 480, frequency: 'ANNUAL', monthlyEquivalent: 40, endDate: null }
+    getRecurring.mockResolvedValue([WEEKLY_PAYMENT, { ...ENDING_PAYMENT, endDate: null }, insurance])
+    render(<RecurringPage />)
+
+    const netflix = (await screen.findByText('Netflix')).closest('li')
+    expect(netflix).toHaveTextContent('Mensual')
+    expect(screen.getByText('Seguro').closest('li')).toHaveTextContent('Anual')
+    expect(screen.getByText('Limpieza').closest('li')).toHaveTextContent('Semanal')
+    // 10 x 52 + 12,99 x 12 + 480 = 1155,88: from the amount, not the rounded monthly equivalent
+    expect(screen.getByTestId('annual-total')).toHaveTextContent('1155,88')
   })
 
   it('shows the price-change indicator when the amount went up', async () => {
