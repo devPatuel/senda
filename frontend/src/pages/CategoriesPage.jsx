@@ -670,7 +670,9 @@ export default function CategoriesPage({ spaceId }) {
                       const b = group.type === 'EXPENSE' ? budgetById.get(c.id) : null
                       return (
                       <li key={c.id} className="px-4 py-3">
-                        <div className="flex items-center gap-3">
+                        {/* Wraps so the envelope buttons drop to their own line: on one line
+                            they left the name a few letters wide ("Alquil…") */}
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                         <span
                           className={[
                             'h-5 w-5 shrink-0 rounded-full border border-slate-200',
@@ -689,7 +691,7 @@ export default function CategoriesPage({ spaceId }) {
                         )}
                         <span
                           className={[
-                            'min-w-0 flex-1 truncate text-sm font-medium',
+                            'min-w-0 flex-1 break-words text-sm font-medium',
                             c.active ? 'text-slate-900' : 'text-slate-400 line-through',
                           ].join(' ')}
                         >
@@ -722,7 +724,12 @@ export default function CategoriesPage({ spaceId }) {
                           </div>
                         )}
                         {c.active ? (
-                          <div className="flex shrink-0 items-center gap-0.5">
+                          <div
+                            className={[
+                              'flex shrink-0 items-center gap-0.5',
+                              b ? 'w-full justify-end' : '',
+                            ].join(' ')}
+                          >
                             {b && (
                               <button
                                 type="button"
