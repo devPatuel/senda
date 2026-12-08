@@ -1,8 +1,8 @@
 package dev.jordi.senda.debt;
 
 /**
- * Business-rule violation that maps to 400 Bad Request (e.g. payment exceeds
- * pending amount, or new originalAmount is less than what has already been paid).
+ * Business-rule violation that maps to 400 Bad Request (e.g. a zero amount, or a
+ * contact name already in use).
  * Handled locally in {@link DebtController}.
  */
 public class InvalidDebtException extends RuntimeException {

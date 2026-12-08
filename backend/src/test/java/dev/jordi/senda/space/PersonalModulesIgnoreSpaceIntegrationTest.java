@@ -58,8 +58,7 @@ class PersonalModulesIgnoreSpaceIntegrationTest {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"direction": "I_OWE", "counterparty": "%s", "concept": "x",
-                                 "originalAmount": 100.00, "date": "2026-06-01"}
+                                {"name": "%s", "firstMovement": {"amount": -100.00, "date": "2026-06-01"}}
                                 """.formatted(counterparty)))
                 .andExpect(status().isCreated());
     }

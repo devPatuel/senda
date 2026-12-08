@@ -8,46 +8,33 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 
-import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDate;
 
+/** A person the user keeps a running debt balance with. */
 @Entity
-@Table(name = "debt_payments")
-public class DebtPayment {
+@Table(name = "debt_contacts")
+public class DebtContact {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "debt_id", nullable = false)
-    private Long debtId;
-
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
-    @Column(nullable = false, precision = 14, scale = 2)
-    private BigDecimal amount;
-
-    @Column(nullable = false)
-    private LocalDate date;
-
-    @Column(length = 255)
-    private String note;
+    @Column(nullable = false, length = 100)
+    private String name;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
-    protected DebtPayment() {
+    protected DebtContact() {
         // JPA only
     }
 
-    public DebtPayment(Long debtId, Long userId, BigDecimal amount, LocalDate date, String note) {
-        this.debtId = debtId;
+    public DebtContact(Long userId, String name) {
         this.userId = userId;
-        this.amount = amount;
-        this.date = date;
-        this.note = note;
+        this.name = name;
     }
 
     @PrePersist
@@ -58,10 +45,8 @@ public class DebtPayment {
     }
 
     public Long getId() { return id; }
-    public Long getDebtId() { return debtId; }
     public Long getUserId() { return userId; }
-    public BigDecimal getAmount() { return amount; }
-    public LocalDate getDate() { return date; }
-    public String getNote() { return note; }
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
     public Instant getCreatedAt() { return createdAt; }
 }

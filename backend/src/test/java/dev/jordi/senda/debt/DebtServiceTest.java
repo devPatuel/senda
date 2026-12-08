@@ -4,7 +4,6 @@ import dev.jordi.senda.common.NotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -25,214 +24,112 @@ import static org.mockito.Mockito.when;
 class DebtServiceTest {
 
     private static final Long USER_ID = 1L;
-    private static final LocalDate TODAY = LocalDate.of(2026, 6, 16);
+    private static final LocalDate DAY = LocalDate.of(2026, 11, 2);
 
     @Mock
-    private DebtRepository debtRepository;
+    private DebtContactRepository contactRepository;
     @Mock
-    private DebtPaymentRepository paymentRepository;
+    private DebtMovementRepository movementRepository;
 
     private DebtService service;
 
     @BeforeEach
     void setUp() {
-        service = new DebtService(debtRepository, paymentRepository);
+        service = new DebtService(contactRepository, movementRepository);
     }
 
-    // -------------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------------
-
-    private static Debt debt(Long id, BigDecimal originalAmount) {
-        Debt d = new Debt(USER_ID, DebtDirection.THEY_OWE_ME, "Ana", "Cena", originalAmount, TODAY);
-        ReflectionTestUtils.setField(d, "id", id);
-        return d;
+    private static DebtContact contact(Long id, String name) {
+        DebtContact c = new DebtContact(USER_ID, name);
+        ReflectionTestUtils.setField(c, "id", id);
+        return c;
     }
 
-    private static DebtPayment payment(Long id, Long debtId, BigDecimal amount) {
-        DebtPayment p = new DebtPayment(debtId, USER_ID, amount, TODAY, null);
-        ReflectionTestUtils.setField(p, "id", id);
-        return p;
-    }
-
-    private static DebtRequest createRequest(BigDecimal originalAmount) {
-        return new DebtRequest(DebtDirection.THEY_OWE_ME, "Ana", "Cena", originalAmount, TODAY);
-    }
-
-    // -------------------------------------------------------------------------
-    // create
-    // -------------------------------------------------------------------------
-
-    @Test
-    void createSavesDebtAndMapsResponse() {
-        when(debtRepository.save(any(Debt.class))).thenAnswer(invocation -> {
-            Debt saved = invocation.getArgument(0);
-            ReflectionTestUtils.setField(saved, "id", 10L);
-            return saved;
-        });
-
-        DebtResponse response = service.create(USER_ID, createRequest(new BigDecimal("100.00")));
-
-        assertThat(response.id()).isEqualTo(10L);
-        assertThat(response.direction()).isEqualTo(DebtDirection.THEY_OWE_ME);
-        assertThat(response.counterparty()).isEqualTo("Ana");
-        assertThat(response.originalAmount()).isEqualByComparingTo("100.00");
-        assertThat(response.paidAmount()).isEqualByComparingTo("0.00");
-        assertThat(response.pendingAmount()).isEqualByComparingTo("100.00");
-        assertThat(response.settled()).isFalse();
-
-        ArgumentCaptor<Debt> captor = ArgumentCaptor.forClass(Debt.class);
-        verify(debtRepository).save(captor.capture());
-        assertThat(captor.getValue().getUserId()).isEqualTo(USER_ID);
-    }
-
-    // -------------------------------------------------------------------------
-    // get — foreign/missing debt
-    // -------------------------------------------------------------------------
-
-    @Test
-    void getForeignOrMissingDebtThrowsNotFound() {
-        when(debtRepository.findByIdAndUserId(99L, USER_ID)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> service.get(USER_ID, 99L))
-                .isInstanceOf(NotFoundException.class);
-    }
-
-    // -------------------------------------------------------------------------
-    // addPayment
-    // -------------------------------------------------------------------------
-
-    @Test
-    void paymentExceedingPendingThrowsInvalidDebt() {
-        Debt d = debt(10L, new BigDecimal("100.00"));
-        when(debtRepository.findByIdAndUserId(10L, USER_ID)).thenReturn(Optional.of(d));
-        // 30 already paid -> pending = 70
-        when(paymentRepository.sumByDebtId(10L)).thenReturn(new BigDecimal("30.00"));
-
-        DebtPaymentRequest request = new DebtPaymentRequest(
-                new BigDecimal("71.00"), TODAY, null); // exceeds 70
-
-        assertThatThrownBy(() -> service.addPayment(USER_ID, 10L, request))
-                .isInstanceOf(InvalidDebtException.class)
-                .hasMessageContaining("Payment exceeds the pending amount");
-        verify(paymentRepository, never()).save(any());
+    private static DebtMovement movement(Long id, Long contactId, String amount, LocalDate date) {
+        DebtMovement m = new DebtMovement(contactId, USER_ID, new BigDecimal(amount), date, null);
+        ReflectionTestUtils.setField(m, "id", id);
+        return m;
     }
 
     @Test
-    void paymentBringsDebtToSettled() {
-        Debt d = debt(10L, new BigDecimal("100.00"));
-        when(debtRepository.findByIdAndUserId(10L, USER_ID)).thenReturn(Optional.of(d));
-        when(paymentRepository.sumByDebtId(10L)).thenReturn(new BigDecimal("30.00"));
-        when(paymentRepository.save(any(DebtPayment.class))).thenAnswer(inv -> {
-            DebtPayment p = inv.getArgument(0);
-            ReflectionTestUtils.setField(p, "id", 1L);
-            return p;
-        });
+    void createRejectsANameAlreadyInUseIgnoringCase() {
+        when(contactRepository.findByUserIdAndNameIgnoreCase(USER_ID, "rodrigo"))
+                .thenReturn(Optional.of(contact(5L, "Rodrigo")));
 
-        DebtPaymentRequest request = new DebtPaymentRequest(
-                new BigDecimal("70.00"), TODAY, null); // exactly the remaining amount
-
-        service.addPayment(USER_ID, 10L, request);
-
-        assertThat(d.isSettled()).isTrue();
-    }
-
-    @Test
-    void partialPaymentDoesNotSettle() {
-        Debt d = debt(10L, new BigDecimal("100.00"));
-        when(debtRepository.findByIdAndUserId(10L, USER_ID)).thenReturn(Optional.of(d));
-        when(paymentRepository.sumByDebtId(10L)).thenReturn(BigDecimal.ZERO);
-        when(paymentRepository.save(any(DebtPayment.class))).thenAnswer(inv -> {
-            DebtPayment p = inv.getArgument(0);
-            ReflectionTestUtils.setField(p, "id", 1L);
-            return p;
-        });
-
-        service.addPayment(USER_ID, 10L, new DebtPaymentRequest(new BigDecimal("30.00"), TODAY, null));
-
-        assertThat(d.isSettled()).isFalse();
-    }
-
-    // -------------------------------------------------------------------------
-    // deletePayment — un-settle
-    // -------------------------------------------------------------------------
-
-    @Test
-    void deletingPaymentRevertsSettledToFalse() {
-        Debt d = debt(10L, new BigDecimal("100.00"));
-        d.setSettled(true);
-        DebtPayment p = payment(5L, 10L, new BigDecimal("100.00"));
-
-        when(debtRepository.findByIdAndUserId(10L, USER_ID)).thenReturn(Optional.of(d));
-        when(paymentRepository.findByIdAndUserId(5L, USER_ID)).thenReturn(Optional.of(p));
-        // After deletion the DB sum would be 0; simulate that the sum call
-        // returns the value BEFORE deletion (the service subtracts p.amount)
-        when(paymentRepository.sumByDebtId(10L)).thenReturn(new BigDecimal("100.00"));
-
-        service.deletePayment(USER_ID, 10L, 5L);
-
-        assertThat(d.isSettled()).isFalse();
-        verify(paymentRepository).delete(p);
-    }
-
-    @Test
-    void deletePaymentForForeignDebtThrowsNotFound() {
-        when(debtRepository.findByIdAndUserId(10L, USER_ID)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> service.deletePayment(USER_ID, 10L, 5L))
-                .isInstanceOf(NotFoundException.class);
-        verify(paymentRepository, never()).delete(any());
-    }
-
-    @Test
-    void deletePaymentWithMismatchedDebtIdThrowsNotFound() {
-        Debt d = debt(10L, new BigDecimal("100.00"));
-        // Payment belongs to a DIFFERENT debt (debtId = 99)
-        DebtPayment p = payment(5L, 99L, new BigDecimal("50.00"));
-
-        when(debtRepository.findByIdAndUserId(10L, USER_ID)).thenReturn(Optional.of(d));
-        when(paymentRepository.findByIdAndUserId(5L, USER_ID)).thenReturn(Optional.of(p));
-
-        assertThatThrownBy(() -> service.deletePayment(USER_ID, 10L, 5L))
-                .isInstanceOf(NotFoundException.class);
-        verify(paymentRepository, never()).delete(any());
-    }
-
-    // -------------------------------------------------------------------------
-    // update
-    // -------------------------------------------------------------------------
-
-    @Test
-    void updateWithNewOriginalLessThanPaidThrowsInvalidDebt() {
-        Debt d = debt(10L, new BigDecimal("100.00"));
-        when(debtRepository.findByIdAndUserId(10L, USER_ID)).thenReturn(Optional.of(d));
-        when(paymentRepository.sumByDebtId(10L)).thenReturn(new BigDecimal("80.00"));
-
-        DebtRequest request = new DebtRequest(
-                DebtDirection.THEY_OWE_ME, "Ana", "Cena", new BigDecimal("50.00"), TODAY);
-
-        assertThatThrownBy(() -> service.update(USER_ID, 10L, request))
+        assertThatThrownBy(() -> service.create(USER_ID, new DebtContactRequest(" rodrigo ", null)))
                 .isInstanceOf(InvalidDebtException.class);
+        verify(contactRepository, never()).save(any());
     }
 
-    // -------------------------------------------------------------------------
-    // list
-    // -------------------------------------------------------------------------
+    @Test
+    void createWithZeroFirstMovementIsRejected() {
+        when(contactRepository.save(any())).thenAnswer(inv -> {
+            DebtContact c = inv.getArgument(0);
+            ReflectionTestUtils.setField(c, "id", 7L);
+            return c;
+        });
+
+        assertThatThrownBy(() -> service.create(USER_ID, new DebtContactRequest("Rodrigo",
+                new DebtMovementRequest(BigDecimal.ZERO, DAY, null))))
+                .isInstanceOf(InvalidDebtException.class);
+        verify(movementRepository, never()).save(any());
+    }
 
     @Test
-    void listReturnsDebtsMappedWithPaidAndPending() {
-        Debt d1 = debt(1L, new BigDecimal("100.00"));
-        Debt d2 = debt(2L, new BigDecimal("50.00"));
-        when(debtRepository.findByUserId(USER_ID)).thenReturn(List.of(d1, d2));
-        // list() uses the batched sum query to avoid an N+1. d2 has no payments, so
-        // it is simply absent from the result rows (defaults to zero in the service).
-        when(paymentRepository.sumByDebtIds(USER_ID, List.of(1L, 2L))).thenReturn(List.<Object[]>of(
-                new Object[]{1L, new BigDecimal("30.00")}));
+    void renameToItsOwnNameInOtherCaseIsAllowed() {
+        DebtContact rodrigo = contact(5L, "rodrigo");
+        when(contactRepository.findByIdAndUserId(5L, USER_ID)).thenReturn(Optional.of(rodrigo));
+        when(contactRepository.findByUserIdAndNameIgnoreCase(USER_ID, "Rodrigo")).thenReturn(Optional.of(rodrigo));
 
-        List<DebtResponse> result = service.list(USER_ID, null, null);
+        DebtContactResponse r = service.rename(USER_ID, 5L, new DebtContactRequest("Rodrigo", null));
 
-        assertThat(result).hasSize(2);
-        assertThat(result.get(0).pendingAmount()).isEqualByComparingTo("70.00");
-        assertThat(result.get(1).pendingAmount()).isEqualByComparingTo("50.00");
+        assertThat(r.name()).isEqualTo("Rodrigo");
+    }
+
+    @Test
+    void movementsComeNewestFirstWithTheBalanceEachOneLeft() {
+        when(contactRepository.findByIdAndUserId(5L, USER_ID)).thenReturn(Optional.of(contact(5L, "Rodrigo")));
+        when(movementRepository.findByContactIdAndUserIdOrderByDateAscIdAsc(5L, USER_ID)).thenReturn(List.of(
+                movement(1L, 5L, "19.00", DAY),
+                movement(2L, 5L, "-5.00", DAY.plusDays(13)),
+                movement(3L, 5L, "27.00", DAY.plusDays(36))));
+
+        List<DebtMovementResponse> list = service.listMovements(USER_ID, 5L);
+
+        assertThat(list).extracting(DebtMovementResponse::id).containsExactly(3L, 2L, 1L);
+        assertThat(list).extracting(DebtMovementResponse::balanceAfter)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("41.00"), new BigDecimal("14.00"), new BigDecimal("19.00"));
+    }
+
+    @Test
+    void listPutsOpenBalancesFirstLargestFirstAndSettledLast() {
+        when(contactRepository.findByUserId(USER_ID)).thenReturn(List.of(
+                contact(1L, "Saldada"), contact(2L, "Pequeña"), contact(3L, "Le debo"), contact(4L, "Vacía")));
+        when(movementRepository.summariesByUser(USER_ID)).thenReturn(List.of(
+                new Object[]{1L, new BigDecimal("0.00"), DAY, 2L},
+                new Object[]{2L, new BigDecimal("10.00"), DAY, 1L},
+                new Object[]{3L, new BigDecimal("-80.00"), DAY, 1L}));
+
+        List<DebtContactResponse> list = service.list(USER_ID);
+
+        assertThat(list).extracting(DebtContactResponse::name)
+                .containsExactly("Le debo", "Pequeña", "Saldada", "Vacía");
+        assertThat(list.get(3).movementCount()).isZero();
+    }
+
+    @Test
+    void deletingAMovementOfAnotherContactIsNotFound() {
+        when(contactRepository.findByIdAndUserId(5L, USER_ID)).thenReturn(Optional.of(contact(5L, "Rodrigo")));
+        when(movementRepository.findByIdAndUserId(9L, USER_ID)).thenReturn(Optional.of(movement(9L, 6L, "3.00", DAY)));
+
+        assertThatThrownBy(() -> service.deleteMovement(USER_ID, 5L, 9L)).isInstanceOf(NotFoundException.class);
+        verify(movementRepository, never()).delete(any());
+    }
+
+    @Test
+    void foreignContactIsNotFound() {
+        when(contactRepository.findByIdAndUserId(5L, USER_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.listMovements(USER_ID, 5L)).isInstanceOf(NotFoundException.class);
     }
 }

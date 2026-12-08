@@ -13,7 +13,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -30,26 +29,24 @@ public class DebtController {
     }
 
     @GetMapping
-    public List<DebtResponse> list(
-            @RequestParam(required = false) DebtDirection direction,
-            @RequestParam(required = false) Boolean settled) {
-        return debtService.list(CurrentUser.id(), direction, settled);
+    public List<DebtContactResponse> list() {
+        return debtService.list(CurrentUser.id());
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public DebtResponse create(@Valid @RequestBody DebtRequest request) {
+    public DebtContactResponse create(@Valid @RequestBody DebtContactRequest request) {
         return debtService.create(CurrentUser.id(), request);
     }
 
     @GetMapping("/{id}")
-    public DebtResponse get(@PathVariable Long id) {
+    public DebtContactResponse get(@PathVariable Long id) {
         return debtService.get(CurrentUser.id(), id);
     }
 
     @PutMapping("/{id}")
-    public DebtResponse update(@PathVariable Long id, @Valid @RequestBody DebtRequest request) {
-        return debtService.update(CurrentUser.id(), id, request);
+    public DebtContactResponse rename(@PathVariable Long id, @Valid @RequestBody DebtContactRequest request) {
+        return debtService.rename(CurrentUser.id(), id, request);
     }
 
     @DeleteMapping("/{id}")
@@ -58,24 +55,24 @@ public class DebtController {
         debtService.delete(CurrentUser.id(), id);
     }
 
-    // --- Payment sub-resource ---
+    // --- Movement sub-resource ---
 
-    @PostMapping("/{id}/payments")
+    @PostMapping("/{id}/movements")
     @ResponseStatus(HttpStatus.CREATED)
-    public DebtPaymentResponse addPayment(@PathVariable Long id,
-                                          @Valid @RequestBody DebtPaymentRequest request) {
-        return debtService.addPayment(CurrentUser.id(), id, request);
+    public DebtMovementResponse addMovement(@PathVariable Long id,
+                                            @Valid @RequestBody DebtMovementRequest request) {
+        return debtService.addMovement(CurrentUser.id(), id, request);
     }
 
-    @GetMapping("/{id}/payments")
-    public List<DebtPaymentResponse> listPayments(@PathVariable Long id) {
-        return debtService.listPayments(CurrentUser.id(), id);
+    @GetMapping("/{id}/movements")
+    public List<DebtMovementResponse> listMovements(@PathVariable Long id) {
+        return debtService.listMovements(CurrentUser.id(), id);
     }
 
-    @DeleteMapping("/{id}/payments/{paymentId}")
+    @DeleteMapping("/{id}/movements/{movementId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deletePayment(@PathVariable Long id, @PathVariable Long paymentId) {
-        debtService.deletePayment(CurrentUser.id(), id, paymentId);
+    public void deleteMovement(@PathVariable Long id, @PathVariable Long movementId) {
+        debtService.deleteMovement(CurrentUser.id(), id, movementId);
     }
 
     /**

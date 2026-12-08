@@ -1,10 +1,7 @@
 package dev.jordi.senda.networth;
 
 import dev.jordi.senda.account.AccountRepository;
-import dev.jordi.senda.debt.Debt;
-import dev.jordi.senda.debt.DebtDirection;
-import dev.jordi.senda.debt.DebtPaymentRepository;
-import dev.jordi.senda.debt.DebtRepository;
+import dev.jordi.senda.debt.DebtMovementRepository;
 import dev.jordi.senda.investment.Holding;
 import dev.jordi.senda.investment.HoldingRepository;
 import dev.jordi.senda.investment.Nft;
@@ -18,7 +15,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,9 +36,7 @@ class NetWorthServiceTest {
     @Mock
     private NftRepository nftRepository;
     @Mock
-    private DebtRepository debtRepository;
-    @Mock
-    private DebtPaymentRepository debtPaymentRepository;
+    private DebtMovementRepository debtMovementRepository;
     @Mock
     private NetWorthSnapshotRepository snapshotRepository;
     @Mock
@@ -54,7 +48,7 @@ class NetWorthServiceTest {
     void setUp() {
         service = new NetWorthService(
                 accountRepository, holdingRepository, nftRepository,
-                debtRepository, debtPaymentRepository, snapshotRepository, spaceAccess);
+                debtMovementRepository, snapshotRepository, spaceAccess);
         // Default: no couple spaces, so coupleShare is 0 and existing net values stand.
         // Tests that exercise spaces override this stub.
         lenient().when(spaceAccess.activeSpaceIds(USER_ID)).thenReturn(List.of());
@@ -80,13 +74,6 @@ class NetWorthServiceTest {
         return n;
     }
 
-    private static Debt debt(Long id, DebtDirection direction, String originalAmount) {
-        Debt d = new Debt(USER_ID, direction, "Counterparty", "Concept",
-                new BigDecimal(originalAmount), LocalDate.of(2026, 6, 1));
-        ReflectionTestUtils.setField(d, "id", id);
-        return d;
-    }
-
     // --- full scenario ---
 
     @Test
@@ -102,19 +89,9 @@ class NetWorthServiceTest {
         // NFTs: one at 500.00
         when(nftRepository.findByUserId(USER_ID)).thenReturn(List.of(nft(1L, "500.00")));
 
-        // Debts in favor: Laura owes 200, paid 50 -> pending 150
-        Debt theyOweMe = debt(10L, DebtDirection.THEY_OWE_ME, "200.00");
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.THEY_OWE_ME))
-                .thenReturn(List.of(theyOweMe));
-        when(debtPaymentRepository.sumByDebtIds(USER_ID, List.of(10L)))
-                .thenReturn(List.<Object[]>of(new Object[]{10L, new BigDecimal("50.00")}));
-
-        // Debts against: mortgage 1000, paid 300 -> pending 700
-        Debt iOwe = debt(20L, DebtDirection.I_OWE, "1000.00");
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.I_OWE))
-                .thenReturn(List.of(iOwe));
-        when(debtPaymentRepository.sumByDebtIds(USER_ID, List.of(20L)))
-                .thenReturn(List.<Object[]>of(new Object[]{20L, new BigDecimal("300.00")}));
+        // Per-person balances: Laura owes 150, I owe the bank 700, Pau is settled
+        when(debtMovementRepository.balancesByUser(USER_ID)).thenReturn(List.of(
+                new BigDecimal("150.00"), new BigDecimal("-700.00"), BigDecimal.ZERO));
 
         NetWorthResponse result = service.calculate(USER_ID);
 
@@ -145,8 +122,6 @@ class NetWorthServiceTest {
         when(accountRepository.sumActiveBalance(USER_ID)).thenReturn(BigDecimal.ZERO);
         when(holdingRepository.findByUserId(USER_ID)).thenReturn(List.of(holding(1L, "10", null)));
         when(nftRepository.findByUserId(USER_ID)).thenReturn(List.of());
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.THEY_OWE_ME)).thenReturn(List.of());
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.I_OWE)).thenReturn(List.of());
 
         NetWorthResponse result = service.calculate(USER_ID);
 
@@ -155,42 +130,19 @@ class NetWorthServiceTest {
     }
 
     @Test
-    void debtWithNoPaymentsHasFullAmountAsPending() {
+    void balancesSplitBySignIntoInFavorAndAgainst() {
         when(accountRepository.sumActiveBalance(USER_ID)).thenReturn(BigDecimal.ZERO);
         when(holdingRepository.findByUserId(USER_ID)).thenReturn(List.of());
         when(nftRepository.findByUserId(USER_ID)).thenReturn(List.of());
-
-        Debt theyOweMe = debt(10L, DebtDirection.THEY_OWE_ME, "100.00");
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.THEY_OWE_ME))
-                .thenReturn(List.of(theyOweMe));
-        // No payment rows for this debt
-        when(debtPaymentRepository.sumByDebtIds(USER_ID, List.of(10L))).thenReturn(List.of());
-
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.I_OWE)).thenReturn(List.of());
+        // Two people owe me, one I owe after they paid me more than they owed
+        when(debtMovementRepository.balancesByUser(USER_ID)).thenReturn(List.of(
+                new BigDecimal("41.00"), new BigDecimal("9.00"), new BigDecimal("-3.50")));
 
         NetWorthResponse result = service.calculate(USER_ID);
 
-        assertThat(result.debtsInFavor()).isEqualByComparingTo("100.00");
-    }
-
-    @Test
-    void settledDebtContributesZeroPending() {
-        when(accountRepository.sumActiveBalance(USER_ID)).thenReturn(BigDecimal.ZERO);
-        when(holdingRepository.findByUserId(USER_ID)).thenReturn(List.of());
-        when(nftRepository.findByUserId(USER_ID)).thenReturn(List.of());
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.THEY_OWE_ME)).thenReturn(List.of());
-
-        // I owe 200; paid exactly 200 -> pending = 0
-        Debt iOwe = debt(20L, DebtDirection.I_OWE, "200.00");
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.I_OWE))
-                .thenReturn(List.of(iOwe));
-        when(debtPaymentRepository.sumByDebtIds(USER_ID, List.of(20L)))
-                .thenReturn(List.<Object[]>of(new Object[]{20L, new BigDecimal("200.00")}));
-
-        NetWorthResponse result = service.calculate(USER_ID);
-
-        assertThat(result.debtsAgainst()).isEqualByComparingTo("0.00");
-        assertThat(result.net()).isEqualByComparingTo("0.00");
+        assertThat(result.debtsInFavor()).isEqualByComparingTo("50.00");
+        assertThat(result.debtsAgainst()).isEqualByComparingTo("3.50");
+        assertThat(result.net()).isEqualByComparingTo("46.50");
     }
 
     // --- all-empty scenario ---
@@ -200,8 +152,6 @@ class NetWorthServiceTest {
         when(accountRepository.sumActiveBalance(USER_ID)).thenReturn(null);
         when(holdingRepository.findByUserId(USER_ID)).thenReturn(List.of());
         when(nftRepository.findByUserId(USER_ID)).thenReturn(List.of());
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.THEY_OWE_ME)).thenReturn(List.of());
-        when(debtRepository.findByUserIdAndDirection(USER_ID, DebtDirection.I_OWE)).thenReturn(List.of());
 
         NetWorthResponse result = service.calculate(USER_ID);
 
@@ -222,7 +172,6 @@ class NetWorthServiceTest {
         when(accountRepository.sumActiveBalance(USER_ID)).thenReturn(null);
         when(holdingRepository.findByUserId(USER_ID)).thenReturn(List.of());
         when(nftRepository.findByUserId(USER_ID)).thenReturn(List.of());
-        when(debtRepository.findByUserIdAndDirection(any(), any())).thenReturn(List.of());
         when(spaceAccess.activeSpaceIds(USER_ID)).thenReturn(List.of(7L));
         when(accountRepository.sumActiveBalanceBySpaceIds(List.of(7L))).thenReturn(new BigDecimal("1000.00"));
 
@@ -237,7 +186,6 @@ class NetWorthServiceTest {
         when(accountRepository.sumActiveBalance(USER_ID)).thenReturn(new BigDecimal("200.00"));
         when(holdingRepository.findByUserId(USER_ID)).thenReturn(List.of());
         when(nftRepository.findByUserId(USER_ID)).thenReturn(List.of());
-        when(debtRepository.findByUserIdAndDirection(any(), any())).thenReturn(List.of());
         when(spaceAccess.activeSpaceIds(USER_ID)).thenReturn(List.of());
 
         NetWorthResponse response = service.calculate(USER_ID);

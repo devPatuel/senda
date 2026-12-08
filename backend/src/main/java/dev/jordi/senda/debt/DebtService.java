@@ -5,166 +5,159 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 @Service
 public class DebtService {
 
-    private final DebtRepository debtRepository;
-    private final DebtPaymentRepository paymentRepository;
+    private final DebtContactRepository contactRepository;
+    private final DebtMovementRepository movementRepository;
 
-    public DebtService(DebtRepository debtRepository, DebtPaymentRepository paymentRepository) {
-        this.debtRepository = debtRepository;
-        this.paymentRepository = paymentRepository;
+    public DebtService(DebtContactRepository contactRepository, DebtMovementRepository movementRepository) {
+        this.contactRepository = contactRepository;
+        this.movementRepository = movementRepository;
     }
 
     // -------------------------------------------------------------------------
-    // Debt CRUD
+    // Contacts
     // -------------------------------------------------------------------------
 
+    /** Open balances first (largest first), then settled ones by latest activity. */
     @Transactional(readOnly = true)
-    public List<DebtResponse> list(Long userId, DebtDirection direction, Boolean settled) {
-        List<Debt> debts;
-        if (direction != null && settled != null) {
-            debts = debtRepository.findByUserIdAndDirectionAndSettled(userId, direction, settled);
-        } else if (direction != null) {
-            debts = debtRepository.findByUserIdAndDirection(userId, direction);
-        } else if (settled != null) {
-            debts = debtRepository.findByUserIdAndSettled(userId, settled);
-        } else {
-            debts = debtRepository.findByUserId(userId);
+    public List<DebtContactResponse> list(Long userId) {
+        Map<Long, Object[]> summaries = new HashMap<>();
+        for (Object[] row : movementRepository.summariesByUser(userId)) {
+            summaries.put((Long) row[0], row);
         }
-        if (debts.isEmpty()) {
-            return List.of();
-        }
-        // Single aggregate query for all debts instead of one sum per debt (no N+1)
-        Map<Long, BigDecimal> paidByDebtId = paidAmounts(userId, debts.stream().map(Debt::getId).toList());
-        return debts.stream()
-                .map(d -> DebtResponse.from(d, paidByDebtId.getOrDefault(d.getId(), BigDecimal.ZERO)))
+        return contactRepository.findByUserId(userId).stream()
+                .map(c -> toResponse(c, summaries.get(c.getId())))
+                .sorted(Comparator
+                        .comparing((DebtContactResponse r) -> r.balance().signum() == 0)
+                        .thenComparing(r -> r.balance().abs(), Comparator.reverseOrder())
+                        .thenComparing(DebtContactResponse::lastMovementDate,
+                                Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
     }
 
-    @Transactional
-    public DebtResponse create(Long userId, DebtRequest request) {
-        Debt saved = debtRepository.save(new Debt(
-                userId,
-                request.direction(),
-                request.counterparty(),
-                request.concept(),
-                request.originalAmount(),
-                request.date()));
-        return DebtResponse.from(saved, BigDecimal.ZERO);
-    }
-
     @Transactional(readOnly = true)
-    public DebtResponse get(Long userId, Long id) {
-        Debt debt = findOwned(userId, id);
-        return DebtResponse.from(debt, paidAmount(id));
+    public DebtContactResponse get(Long userId, Long id) {
+        return summarize(findOwned(userId, id));
     }
 
     @Transactional
-    public DebtResponse update(Long userId, Long id, DebtRequest request) {
-        Debt debt = findOwned(userId, id);
-        BigDecimal paid = paidAmount(id);
-
-        // New originalAmount must not be less than what has already been paid
-        if (request.originalAmount().compareTo(paid) < 0) {
-            throw new InvalidDebtException(
-                    "New original amount (" + request.originalAmount() +
-                    ") cannot be less than the amount already paid (" + paid + ")");
+    public DebtContactResponse create(Long userId, DebtContactRequest request) {
+        String name = request.name().trim();
+        ensureNameFree(userId, name, null);
+        DebtContact contact = contactRepository.save(new DebtContact(userId, name));
+        if (request.firstMovement() != null) {
+            saveMovement(userId, contact.getId(), request.firstMovement());
         }
+        return summarize(contact);
+    }
 
-        debt.setDirection(request.direction());
-        debt.setCounterparty(request.counterparty());
-        debt.setConcept(request.concept());
-        debt.setOriginalAmount(request.originalAmount());
-        debt.setDate(request.date());
-        // Recalculate settled after changing originalAmount
-        debt.setSettled(paid.compareTo(request.originalAmount()) >= 0);
-
-        return DebtResponse.from(debt, paid);
+    @Transactional
+    public DebtContactResponse rename(Long userId, Long id, DebtContactRequest request) {
+        DebtContact contact = findOwned(userId, id);
+        String name = request.name().trim();
+        ensureNameFree(userId, name, id);
+        contact.setName(name);
+        return summarize(contact);
     }
 
     @Transactional
     public void delete(Long userId, Long id) {
-        debtRepository.delete(findOwned(userId, id));
-        // debt_payments cascade on DB level (ON DELETE CASCADE)
+        // debt_movements cascade at DB level (ON DELETE CASCADE)
+        contactRepository.delete(findOwned(userId, id));
     }
 
     // -------------------------------------------------------------------------
-    // Payment sub-resource
+    // Movements
     // -------------------------------------------------------------------------
 
-    @Transactional
-    public DebtPaymentResponse addPayment(Long userId, Long debtId, DebtPaymentRequest request) {
-        Debt debt = findOwned(userId, debtId);
-        BigDecimal paid = paidAmount(debtId);
-        BigDecimal pending = debt.getOriginalAmount().subtract(paid);
-
-        if (request.amount().compareTo(pending) > 0) {
-            throw new InvalidDebtException(
-                    "Payment exceeds the pending amount (pending: " + pending + ", requested: " + request.amount() + ")");
-        }
-
-        DebtPayment payment = paymentRepository.save(
-                new DebtPayment(debtId, userId, request.amount(), request.date(), request.note()));
-
-        // Recalculate settled. Persist explicitly: this method saves the payment
-        // first and only then mutates the debt, so we do not rely on the order of
-        // Hibernate's autoflush to flush the settled change.
-        BigDecimal newPaid = paid.add(request.amount());
-        debt.setSettled(newPaid.compareTo(debt.getOriginalAmount()) >= 0);
-        debtRepository.save(debt);
-
-        return DebtPaymentResponse.from(payment);
-    }
-
+    /** Newest first, each with the balance it left. */
     @Transactional(readOnly = true)
-    public List<DebtPaymentResponse> listPayments(Long userId, Long debtId) {
-        findOwned(userId, debtId); // 404 if foreign/missing
-        return paymentRepository.findByDebtIdOrderByDateDescIdDesc(debtId)
-                .stream()
-                .map(DebtPaymentResponse::from)
-                .toList();
+    public List<DebtMovementResponse> listMovements(Long userId, Long contactId) {
+        findOwned(userId, contactId);
+        List<DebtMovementResponse> result = new ArrayList<>();
+        BigDecimal running = BigDecimal.ZERO;
+        for (DebtMovement m : movementRepository.findByContactIdAndUserIdOrderByDateAscIdAsc(contactId, userId)) {
+            running = running.add(m.getAmount());
+            result.add(toResponse(m, running));
+        }
+        return result.reversed();
     }
 
     @Transactional
-    public void deletePayment(Long userId, Long debtId, Long paymentId) {
-        Debt debt = findOwned(userId, debtId);
+    public DebtMovementResponse addMovement(Long userId, Long contactId, DebtMovementRequest request) {
+        findOwned(userId, contactId);
+        DebtMovement saved = saveMovement(userId, contactId, request);
+        // The movement may be back-dated, so its balance comes from the ordered ledger
+        return listMovements(userId, contactId).stream()
+                .filter(m -> m.id().equals(saved.getId()))
+                .findFirst()
+                .orElseThrow();
+    }
 
-        DebtPayment payment = paymentRepository.findByIdAndUserId(paymentId, userId)
-                .filter(p -> p.getDebtId().equals(debtId))
-                .orElseThrow(() -> new NotFoundException("Payment not found"));
-
-        // Read the current sum BEFORE deleting, so the subtraction is correct
-        BigDecimal paidBeforeDelete = paidAmount(debtId);
-        paymentRepository.delete(payment);
-
-        BigDecimal newPaid = paidBeforeDelete.subtract(payment.getAmount());
-        debt.setSettled(newPaid.compareTo(debt.getOriginalAmount()) >= 0);
-        debtRepository.save(debt);
+    @Transactional
+    public void deleteMovement(Long userId, Long contactId, Long movementId) {
+        findOwned(userId, contactId);
+        DebtMovement movement = movementRepository.findByIdAndUserId(movementId, userId)
+                .filter(m -> m.getContactId().equals(contactId))
+                .orElseThrow(() -> new NotFoundException("Movement not found"));
+        movementRepository.delete(movement);
     }
 
     // -------------------------------------------------------------------------
     // Internal helpers
     // -------------------------------------------------------------------------
 
-    private Debt findOwned(Long userId, Long id) {
-        // 404 (not 403) for another user's debt: do not reveal its existence
-        return debtRepository.findByIdAndUserId(id, userId)
-                .orElseThrow(() -> new NotFoundException("Debt not found"));
+    private DebtMovement saveMovement(Long userId, Long contactId, DebtMovementRequest request) {
+        if (request.amount().signum() == 0) {
+            throw new InvalidDebtException("Amount cannot be zero");
+        }
+        String note = request.note() == null || request.note().isBlank() ? null : request.note().trim();
+        return movementRepository.save(
+                new DebtMovement(contactId, userId, request.amount(), request.date(), note));
     }
 
-    private BigDecimal paidAmount(Long debtId) {
-        return paymentRepository.sumByDebtId(debtId);
+    private void ensureNameFree(Long userId, String name, Long ownId) {
+        contactRepository.findByUserIdAndNameIgnoreCase(userId, name)
+                .filter(other -> !other.getId().equals(ownId))
+                .ifPresent(other -> {
+                    throw new InvalidDebtException("A contact with this name already exists");
+                });
     }
 
-    private Map<Long, BigDecimal> paidAmounts(Long userId, List<Long> debtIds) {
-        return paymentRepository.sumByDebtIds(userId, debtIds).stream()
-                .collect(Collectors.toMap(
-                        row -> (Long) row[0],
-                        row -> (BigDecimal) row[1]));
+    private DebtContact findOwned(Long userId, Long id) {
+        // 404 (not 403) for another user's contact: do not reveal its existence
+        return contactRepository.findByIdAndUserId(id, userId)
+                .orElseThrow(() -> new NotFoundException("Debt contact not found"));
+    }
+
+    private DebtContactResponse summarize(DebtContact contact) {
+        List<DebtMovement> movements =
+                movementRepository.findByContactIdAndUserIdOrderByDateAscIdAsc(contact.getId(), contact.getUserId());
+        BigDecimal balance = movements.stream().map(DebtMovement::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        LocalDate last = movements.isEmpty() ? null : movements.getLast().getDate();
+        return new DebtContactResponse(contact.getId(), contact.getName(), balance, last,
+                movements.size(), contact.getCreatedAt());
+    }
+
+    private static DebtContactResponse toResponse(DebtContact c, Object[] summary) {
+        if (summary == null) {
+            return new DebtContactResponse(c.getId(), c.getName(), BigDecimal.ZERO, null, 0, c.getCreatedAt());
+        }
+        return new DebtContactResponse(c.getId(), c.getName(), (BigDecimal) summary[1],
+                (LocalDate) summary[2], ((Number) summary[3]).longValue(), c.getCreatedAt());
+    }
+
+    private static DebtMovementResponse toResponse(DebtMovement m, BigDecimal balanceAfter) {
+        return new DebtMovementResponse(m.getId(), m.getContactId(), m.getAmount(), m.getDate(),
+                m.getNote(), balanceAfter, m.getCreatedAt());
     }
 }

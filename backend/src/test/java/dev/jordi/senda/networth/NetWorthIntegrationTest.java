@@ -82,27 +82,21 @@ class NetWorthIntegrationTest {
         return ((Number) JsonPath.read(body, "$.id")).longValue();
     }
 
-    private long createDebt(String token, String direction, String counterparty,
-                            String concept, String amount, String date) throws Exception {
+    /** A debt contact whose first movement is {@code amount} (positive: they owe me). */
+    private long createDebt(String token, String name, String amount, String date) throws Exception {
         String body = mockMvc.perform(post("/api/debts")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {
-                                  "direction": "%s",
-                                  "counterparty": "%s",
-                                  "concept": "%s",
-                                  "originalAmount": %s,
-                                  "date": "%s"
-                                }
-                                """.formatted(direction, counterparty, concept, amount, date)))
+                                {"name": "%s", "firstMovement": {"amount": %s, "date": "%s"}}
+                                """.formatted(name, amount, date)))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return ((Number) JsonPath.read(body, "$.id")).longValue();
     }
 
-    private void addPayment(String token, long debtId, String amount, String date) throws Exception {
-        mockMvc.perform(post("/api/debts/" + debtId + "/payments")
+    private void addMovement(String token, long contactId, String amount, String date) throws Exception {
+        mockMvc.perform(post("/api/debts/" + contactId + "/movements")
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -182,12 +176,12 @@ class NetWorthIntegrationTest {
         createNft(tokenA, "CoolNFT", "1200.00");
 
         // Debt in favor: Pedro owes 200, paid 80 -> pending 120
-        long debtFavor = createDebt(tokenA, "THEY_OWE_ME", "Pedro", "Cena", "200.00", "2026-06-01");
-        addPayment(tokenA, debtFavor, "80.00", "2026-06-10");
+        long debtFavor = createDebt(tokenA, "Pedro", "200.00", "2026-06-01");
+        addMovement(tokenA, debtFavor, "-80.00", "2026-06-10");
 
         // Debt against: I owe Ana 500, paid 150 -> pending 350
-        long debtAgainst = createDebt(tokenA, "I_OWE", "Ana", "Préstamo", "500.00", "2026-06-01");
-        addPayment(tokenA, debtAgainst, "150.00", "2026-06-10");
+        long debtAgainst = createDebt(tokenA, "Ana", "-500.00", "2026-06-01");
+        addMovement(tokenA, debtAgainst, "150.00", "2026-06-10");
 
         // Expected:
         // liquid = 2500.00
@@ -230,8 +224,8 @@ class NetWorthIntegrationTest {
     void userBNetworthDoesNotIncludeUserAData() throws Exception {
         // A has a bank account and a debt in favor
         createAccount(tokenA, "Banco A", "BANK", "5000.00");
-        long debtA = createDebt(tokenA, "THEY_OWE_ME", "Carlos", "Viaje", "300.00", "2026-06-01");
-        addPayment(tokenA, debtA, "50.00", "2026-06-02");
+        long debtA = createDebt(tokenA, "Carlos", "300.00", "2026-06-01");
+        addMovement(tokenA, debtA, "-50.00", "2026-06-02");
 
         // B has only its own bank account
         createAccount(tokenB, "Banco B", "BANK", "100.00");
