@@ -22,14 +22,14 @@ filtrando por el `user_id` del token (`@Transactional(readOnly = true)`).
   holding **sin precio** (`current_price` nulo) cuenta **0**, no rompe el cálculo) **+**
   el valor de los NFTs por su `our_current_value` (la valoración manual "que le damos
   nosotros", no el precio de mercado de la cripto con la que se compró).
-- **Deudas a favor** = suma del **pendiente** de las deudas `THEY_OWE_ME`.
-- **Deudas en contra** = suma del **pendiente** de las deudas `I_OWE`.
+- **Deudas a favor** = suma de los **saldos positivos** de cada persona.
+- **Deudas en contra** = suma de los **saldos negativos** de cada persona, en valor absoluto.
 - **Neto** = líquido + inversiones + a favor − en contra.
 
-El pendiente de cada deuda (`original − pagado`) se **acota a ≥ 0** (*clamp*): una deuda
-saldada o sobrepagada aporta 0, nunca un valor negativo que distorsione el patrimonio.
-Las sumas de pagos se obtienen con la consulta por lote `sumByDebtIds` (sin N+1) y todos
-los totales se devuelven con escala 2.
+Desde el 08/12/2026 ([ADR 0012](0012-deudas-por-persona-con-movimientos.md)) cada persona
+tiene un saldo con signo, así que no hace falta acotar nada: el signo decide a qué lado va.
+Los saldos salen de una sola consulta agrupada (`balancesByUser`, sin N+1) y todos los
+totales se devuelven con escala 2.
 
 ## Consecuencias
 

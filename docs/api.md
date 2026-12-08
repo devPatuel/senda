@@ -487,18 +487,31 @@ Errores: `400` validación, `404` cuenta inexistente o de otro usuario.
 
 ## Deudas
 
-`DebtResponse` incluye el importe original, lo **pagado** y lo **pendiente**:
+Una **ficha por persona** con un historial de **movimientos con signo**: positivo = la
+persona me debe más, negativo = me paga (o le debo más). El **saldo** es la suma y puede
+cambiar de signo: `> 0` me debe, `< 0` le debo, `= 0` saldada
+([ADR 0012](adr/0012-deudas-por-persona-con-movimientos.md)).
 
 ```json
-{ "id": 1, "direction": "THEY_OWE_ME", "counterparty": "Rodrigo", "concept": "Cena",
-  "originalAmount": 100.00, "paidAmount": 30.00, "pendingAmount": 70.00,
-  "settled": false, "date": "2026-06-01", "createdAt": "2026-06-16T10:00:00Z" }
+{ "id": 1, "name": "Rodrigo", "balance": 41.00, "lastMovementDate": "2026-12-08",
+  "movementCount": 3, "createdAt": "2026-11-02T10:00:00Z" }
 ```
-
-`direction`: `THEY_OWE_ME` (me deben) | `I_OWE` (debo).
 
 | Método | Ruta | Descripción |
 |---|---|---|
+| GET | `/api/debts` | Lista las personas: primero saldos abiertos (mayor primero), luego saldadas |
+| POST | `/api/debts` | Crea (`201`). Body: `name`, `firstMovement?` (`amount`, `date`, `note?`), en la misma transacción |
+| GET | `/api/debts/{id}` | Una persona con su saldo |
+| PUT | `/api/debts/{id}` | Cambia el nombre. Body: `name` |
+| DELETE | `/api/debts/{id}` | Borra la persona y su historial (`204`) |
+| POST | `/api/debts/{id}/movements` | Añade un movimiento (`201`). Body: `amount` (con signo, ≠ 0), `date`, `note?` |
+| GET | `/api/debts/{id}/movements` | Historial, el más reciente primero, con `balanceAfter` (saldo tras cada uno) |
+| DELETE | `/api/debts/{id}/movements/{movementId}` | Borra un movimiento (`204`) |
+
+Errores: `400` validación, importe 0 o nombre repetido (sin distinguir mayúsculas),
+`404` recurso inexistente o de otro usuario.
+
+---|---|---|
 | GET | `/api/debts?direction=&settled=` | Lista las deudas (filtros opcionales por dirección y estado) |
 | POST | `/api/debts` | Crea (`201`). Body: `direction`, `counterparty`, `concept`, `originalAmount`, `date` |
 | GET | `/api/debts/{id}` | Una deuda |

@@ -1,185 +1,180 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import DebtsPage from './DebtsPage'
 import {
   listDebts,
   createDebt,
-  addPayment,
-  listPayments,
-  removePayment,
+  renameDebt,
+  listMovements,
+  addMovement,
+  removeMovement,
 } from '../api/debts'
 
 vi.mock('../api/debts', () => ({
   listDebts: vi.fn(),
-  getDebt: vi.fn(),
   createDebt: vi.fn(),
-  updateDebt: vi.fn(),
+  renameDebt: vi.fn(),
   removeDebt: vi.fn(),
-  listPayments: vi.fn(),
-  addPayment: vi.fn(),
-  removePayment: vi.fn(),
+  listMovements: vi.fn(),
+  addMovement: vi.fn(),
+  removeMovement: vi.fn(),
 }))
 
-// Use distinct counterparty names to avoid collisions with UI labels like "Me deben" / "Debo"
-const THEY_OWE_DEBT = {
-  id: 1,
-  direction: 'THEY_OWE_ME',
-  counterparty: 'Rodrigo',
-  concept: 'Viaje de fin de año',
-  originalAmount: 200,
-  paidAmount: 50,
-  pendingAmount: 150,
-  settled: false,
-  date: '2026-06-01',
-  createdAt: '2026-06-01T10:00:00Z',
+// Names distinct from UI labels like "Me deben" / "Debo"
+const RODRIGO = {
+  id: 1, name: 'Rodrigo', balance: 41, lastMovementDate: '2026-12-08', movementCount: 3,
+  createdAt: '2026-11-02T10:00:00Z',
+}
+const MARTA = {
+  id: 2, name: 'Marta', balance: -15, lastMovementDate: '2026-11-05', movementCount: 2,
+  createdAt: '2026-11-01T10:00:00Z',
+}
+const PAU = {
+  id: 3, name: 'Pau', balance: 0, lastMovementDate: '2026-10-01', movementCount: 2,
+  createdAt: '2026-10-01T10:00:00Z',
 }
 
-const I_OWE_DEBT = {
-  id: 2,
-  direction: 'I_OWE',
-  counterparty: 'Marta',
-  concept: 'Préstamo mes de mayo',
-  originalAmount: 100,
-  paidAmount: 100,
-  pendingAmount: 0,
-  settled: true,
-  date: '2026-05-01',
-  createdAt: '2026-05-01T10:00:00Z',
-}
-
-const PAYMENT = {
-  id: 10,
-  debtId: 1,
-  amount: 50,
-  date: '2026-06-10',
-  note: 'Bizum',
-  createdAt: '2026-06-10T12:00:00Z',
-}
+const LEDGER = [
+  { id: 13, contactId: 1, amount: 27, date: '2026-12-08', note: 'Concierto', balanceAfter: 41 },
+  { id: 12, contactId: 1, amount: -5, date: '2026-11-15', note: 'Bizum', balanceAfter: 14 },
+  { id: 11, contactId: 1, amount: 19, date: '2026-11-02', note: 'Cena', balanceAfter: 19 },
+]
 
 describe('DebtsPage', () => {
   beforeEach(() => {
     vi.resetAllMocks()
-    listDebts.mockResolvedValue([THEY_OWE_DEBT, I_OWE_DEBT])
+    listDebts.mockResolvedValue([RODRIGO, MARTA, PAU])
   })
 
-  it('renders debts split into two sections and shows pending totals', async () => {
+  it('groups people by the sign of their balance and totals each side', async () => {
     render(<DebtsPage />)
 
-    // Counterparty names appear in their respective sections
     await screen.findByText('Rodrigo')
-    expect(screen.getByText('Marta')).toBeInTheDocument()
+    const owed = screen.getByRole('heading', { name: /Me deben/ }).closest('section')
+    const owe = screen.getByRole('heading', { name: /^Debo/ }).closest('section')
+    const settled = screen.getByRole('heading', { name: /Saldadas/ }).closest('section')
 
-    // Section headings
-    expect(screen.getByRole('heading', { name: /Me deben/ })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: /Debo/ })).toBeInTheDocument()
+    expect(within(owed).getByText('Rodrigo')).toBeInTheDocument()
+    expect(within(owe).getByText('Marta')).toBeInTheDocument()
+    expect(within(owe).getByText('Le debes')).toBeInTheDocument()
+    expect(within(settled).getByText('Pau')).toBeInTheDocument()
 
-    // Settled badge on Marta's debt
-    expect(screen.getByText('Saldada')).toBeInTheDocument()
+    // Summary cards: 41 owed to me, 15 I owe
+    expect(screen.getAllByText(/41,00\s€/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/15,00\s€/).length).toBeGreaterThan(0)
   })
 
-  it('opens the payment modal and calls addPayment on submit', async () => {
-    addPayment.mockResolvedValue({
-      id: 11, debtId: 1, amount: 30, date: '2026-06-16', note: null, createdAt: '2026-06-16T10:00:00Z',
-    })
-    // Reload after payment
-    listDebts.mockResolvedValueOnce([THEY_OWE_DEBT, I_OWE_DEBT])
-      .mockResolvedValue([{ ...THEY_OWE_DEBT, paidAmount: 80, pendingAmount: 120 }, I_OWE_DEBT])
-
+  it('adds a payment as a negative movement', async () => {
+    addMovement.mockResolvedValue({ id: 14 })
     const user = userEvent.setup()
     render(<DebtsPage />)
 
-    await screen.findByText('Rodrigo')
-    await user.click(screen.getByRole('button', { name: /Abonar/ }))
+    const card = (await screen.findByText('Rodrigo')).closest('li')
+    await user.click(within(card).getByRole('button', { name: /Movimiento/ }))
 
-    // Modal appears
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-
-    // Fill amount
-    await user.clear(screen.getByLabelText('Importe abonado'))
-    await user.type(screen.getByLabelText('Importe abonado'), '30')
-    await user.click(screen.getByRole('button', { name: 'Registrar abono' }))
+    await user.click(screen.getByRole('button', { name: /Me paga/ }))
+    await user.type(screen.getByLabelText('Importe'), '5')
+    await user.type(screen.getByLabelText('Nota (opcional)'), 'Bizum')
+    await user.click(screen.getByRole('button', { name: 'Guardar movimiento' }))
 
     await waitFor(() =>
-      expect(addPayment).toHaveBeenCalledWith(1, expect.objectContaining({ amount: 30 })),
+      expect(addMovement).toHaveBeenCalledWith(1, expect.objectContaining({ amount: -5, note: 'Bizum' })),
     )
   })
 
-  it('shows translated error when payment exceeds pending amount', async () => {
-    addPayment.mockRejectedValue(
-      Object.assign(new Error('Payment exceeds the pending amount (pending: 150.00, requested: 200.00)'), {}),
+  it('adds a new debt on top as a positive movement', async () => {
+    addMovement.mockResolvedValue({ id: 14 })
+    const user = userEvent.setup()
+    render(<DebtsPage />)
+
+    const card = (await screen.findByText('Rodrigo')).closest('li')
+    await user.click(within(card).getByRole('button', { name: /Movimiento/ }))
+    await user.type(screen.getByLabelText('Importe'), '27.50')
+    await user.click(screen.getByRole('button', { name: 'Guardar movimiento' }))
+
+    await waitFor(() =>
+      expect(addMovement).toHaveBeenCalledWith(1, expect.objectContaining({ amount: 27.5 })),
     )
+  })
+
+  it('creates a person with an optional first movement', async () => {
+    createDebt.mockResolvedValue({ id: 4 })
     const user = userEvent.setup()
     render(<DebtsPage />)
 
     await screen.findByText('Rodrigo')
-    await user.click(screen.getByRole('button', { name: /Abonar/ }))
-    await user.clear(screen.getByLabelText('Importe abonado'))
-    await user.type(screen.getByLabelText('Importe abonado'), '200')
-    await user.click(screen.getByRole('button', { name: 'Registrar abono' }))
-
-    // Spanish translation of the error
-    expect(await screen.findByRole('alert')).toHaveTextContent('El abono supera el importe pendiente')
-  })
-
-  it('creates a new debt and reloads the list', async () => {
-    const newDebt = {
-      id: 3,
-      direction: 'THEY_OWE_ME',
-      counterparty: 'Sofía',
-      concept: 'Cena cumpleaños',
-      originalAmount: 40,
-      paidAmount: 0,
-      pendingAmount: 40,
-      settled: false,
-      date: '2026-06-16',
-      createdAt: '2026-06-16T10:00:00Z',
-    }
-    createDebt.mockResolvedValue(newDebt)
-    listDebts
-      .mockResolvedValueOnce([THEY_OWE_DEBT, I_OWE_DEBT])
-      .mockResolvedValue([THEY_OWE_DEBT, I_OWE_DEBT, newDebt])
-
-    const user = userEvent.setup()
-    render(<DebtsPage />)
-
-    await screen.findByText('Rodrigo')
-    await user.click(screen.getByRole('button', { name: /Nueva deuda/ }))
-
+    await user.click(screen.getByRole('button', { name: /Nueva persona/ }))
     await user.type(screen.getByLabelText('Persona / entidad'), 'Sofía')
-    await user.type(screen.getByLabelText('Concepto'), 'Cena cumpleaños')
-    await user.type(screen.getByLabelText('Importe original'), '40')
-    await user.click(screen.getByRole('button', { name: 'Crear deuda' }))
+    await user.type(screen.getByLabelText('Importe (opcional)'), '40')
+    await user.type(screen.getByLabelText('Nota (opcional)'), 'Cena')
+    await user.click(screen.getByRole('button', { name: 'Añadir persona' }))
 
     await waitFor(() =>
-      expect(createDebt).toHaveBeenCalledWith(
-        expect.objectContaining({ counterparty: 'Sofía', originalAmount: 40 }),
-      ),
+      expect(createDebt).toHaveBeenCalledWith({
+        name: 'Sofía',
+        firstMovement: expect.objectContaining({ amount: 40, note: 'Cena' }),
+      }),
     )
   })
 
-  it('opens payment list and deletes a payment', async () => {
-    listPayments.mockResolvedValue([PAYMENT])
-    removePayment.mockResolvedValue(null)
-    listDebts.mockResolvedValue([THEY_OWE_DEBT, I_OWE_DEBT])
-
+  it('creates a person without movements when the amount is empty', async () => {
+    createDebt.mockResolvedValue({ id: 4 })
     const user = userEvent.setup()
     render(<DebtsPage />)
 
     await screen.findByText('Rodrigo')
-    // Click "Ver abonos"
-    await user.click(screen.getByRole('button', { name: /Ver abonos de Rodrigo/ }))
+    await user.click(screen.getByRole('button', { name: /Nueva persona/ }))
+    await user.type(screen.getByLabelText('Persona / entidad'), 'Sofía')
+    await user.click(screen.getByRole('button', { name: 'Añadir persona' }))
 
-    // Payment appears (rendered inline as "<amount> · <note>")
-    await screen.findByText(/Bizum/)
+    await waitFor(() => expect(createDebt).toHaveBeenCalledWith({ name: 'Sofía' }))
+  })
 
-    // Delete it
-    await user.click(screen.getByRole('button', { name: /Eliminar abono de/ }))
-    // Confirm dialog
+  it('translates a duplicate name', async () => {
+    createDebt.mockRejectedValue(new Error('A contact with this name already exists'))
+    const user = userEvent.setup()
+    render(<DebtsPage />)
+
+    await screen.findByText('Rodrigo')
+    await user.click(screen.getByRole('button', { name: /Nueva persona/ }))
+    await user.type(screen.getByLabelText('Persona / entidad'), 'rodrigo')
+    await user.click(screen.getByRole('button', { name: 'Añadir persona' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ya tienes una persona con ese nombre')
+  })
+
+  it('renames a person', async () => {
+    renameDebt.mockResolvedValue({ ...RODRIGO, name: 'Rodri' })
+    const user = userEvent.setup()
+    render(<DebtsPage />)
+
+    await screen.findByText('Rodrigo')
+    await user.click(screen.getByRole('button', { name: 'Cambiar el nombre de Rodrigo' }))
+    await user.clear(screen.getByLabelText('Persona / entidad'))
+    await user.type(screen.getByLabelText('Persona / entidad'), 'Rodri')
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() => expect(renameDebt).toHaveBeenCalledWith(1, 'Rodri'))
+  })
+
+  it('shows the signed ledger with running balance and deletes a line', async () => {
+    listMovements.mockResolvedValue(LEDGER)
+    removeMovement.mockResolvedValue(null)
+    const user = userEvent.setup()
+    render(<DebtsPage />)
+
+    const card = (await screen.findByText('Rodrigo')).closest('li')
+    await user.click(within(card).getByRole('button', { name: 'Historial' }))
+
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText(/Bizum/)
+    expect(within(dialog).getByText(/−5,00\s€/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/\+14,00\s€/)).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: /Eliminar movimiento de −5,00/ }))
     await user.click(screen.getByRole('button', { name: 'Eliminar' }))
 
-    await waitFor(() =>
-      expect(removePayment).toHaveBeenCalledWith(1, 10),
-    )
+    await waitFor(() => expect(removeMovement).toHaveBeenCalledWith(1, 12))
   })
 })

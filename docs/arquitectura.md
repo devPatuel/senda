@@ -65,7 +65,7 @@ existentes.
 | `dev.jordi.senda.recurring` | Pagos recurrentes (semanal, mensual, trimestral, anual): próxima fecha, coste mensual equivalente e historial de cambios de importe |
 | `dev.jordi.senda.space` | Espacios compartidos, sus miembros y la guardia de acceso `SpaceAccess` |
 | `dev.jordi.senda.account` | Cuentas de dinero líquido (banco/efectivo), saldo manual, archivado, saldo total |
-| `dev.jordi.senda.debt` | Deudas (me deben / debo) con abonos fraccionados y pendiente calculado |
+| `dev.jordi.senda.debt` | Deudas: una ficha por persona con movimientos con signo y saldo calculado |
 | `dev.jordi.senda.investment` | Clases de activo, posiciones (coste medio), lotes, NFTs y servicio de precios |
 | `dev.jordi.senda.allocation` | Reparto de sueldo por porcentajes (suman 100%) sobre las categorías de gasto |
 | `dev.jordi.senda.networth` | Patrimonio neto: agrega cuentas, inversiones y deudas, y guarda una foto diaria para el histórico |
@@ -139,10 +139,9 @@ accounts            id, user_id, space_id (nullable), name, type (BANK|CASH),
                     balance NUMERIC(14,2), currency (default 'EUR'), archived,
                     created_at                                                            (V3)
 
-debts               id, user_id, direction (THEY_OWE_ME|I_OWE), counterparty, concept,
-                    original_amount NUMERIC(14,2) > 0, date, settled, created_at          (V4)
-debt_payments       id, debt_id (FK debts ON DELETE CASCADE), user_id,
-                    amount NUMERIC(14,2) > 0, date, note (nullable), created_at
+debt_contacts       id, user_id, name (único por usuario sin mayúsculas), created_at   (V37)
+debt_movements      id, contact_id (FK debt_contacts ON DELETE CASCADE), user_id,
+                    amount NUMERIC(14,2) <> 0 (con signo), date, note (nullable), created_at
 
 asset_classes       id, user_id, name, pricing_source (CRYPTO|METAL|FUND|MANUAL),
                     created_at — UNIQUE (user_id, name)                                   (V5)
@@ -190,8 +189,9 @@ y pasó a ser el saldo de una categoría de gasto.
 Reglas de dominio de finanzas:
 
 - **Cuentas**: saldo manual; archivar oculta de listados y del saldo total sin borrar.
-- **Deudas**: pendiente = `original_amount − SUM(pagos)`; un pago no puede dejar el pendiente
-  negativo; al llegar a 0 se marca `settled` (se revierte al borrar un pago).
+- **Deudas**: saldo por persona = `SUM(amount)` de sus movimientos (+ me debe más, − me
+  paga); puede cambiar de signo y a 0 queda saldada (ver
+  [ADR 0012](adr/0012-deudas-por-persona-con-movimientos.md)).
 - **Inversiones**: coste medio ponderado recalculado en cada compra (ver
   [ADR 0008](adr/0008-coste-medio-ponderado-compras.md)); precios CRYPTO automáticos vía
   CoinGecko, METAL y FUND manuales (ver [ADR 0007](adr/0007-precios-inversion-cripto-auto-resto-manual.md)).
